@@ -89,3 +89,35 @@ I changed `RECENT_THRESHOLD` from `timedelta(hours=24)` to `timedelta(minutes=30
 `get_activity_feed` in the same file was unaffected — it deliberately does *not* use the threshold
 (it returns the most recent N events regardless of age), so tightening the window only changes
 "listening now," which is the intended scope.
+
+---
+
+### Issue #4: I got notified when a friend added my song to a playlist but not when they rated it
+
+**How you reproduced it:**
+I had one user rate a song shared by a different user (via `rate_song` / `POST /songs/<id>/rate`),
+then checked the sharer's notifications. A `song_added_to_playlist` notification is created when a
+friend adds your song to a playlist, but rating a song produced no notification at all — the sharer's
+notification list stayed empty after the rating.
+
+**How you found the root cause:**
+I compared the two interaction handlers in `notification_service.py` side by side. `add_to_playlist`
+ends with an `if song.shared_by != added_by_user_id:` block that calls `create_notification`.
+`rate_song` does all the rating work — validates the score, upserts the `Rating`, commits — and then
+just returns the rating. There was no `create_notification` call anywhere in it. The missing block,
+not a broken one, was the root cause.
+
+**The root cause:**
+`rate_song` never notified the song's original sharer. The notification pattern used everywhere else
+(load the actor, check `song.shared_by != actor_id`, call `create_notification`) was simply absent
+from the rating path. So ratings were saved correctly but silently — the sharer was never told. This
+is a missing-step / architectural bug, not a typo: the rating logic itself worked fine.
+
+**Your fix and side-effect check:**
+I added the same notification block to `rate_song`, adapted to its variable names (`user_id` and
+`rater` instead of `added_by_user_id` and `adder`), with `notification_type="song_rated"` and a body
+naming the rater, song, and score. I placed it after the commit so a notification is only sent once
+the rating is persisted, and guarded it with `if song.shared_by != user_id:` so you don't get
+notified for rating your own song — matching how `add_to_playlist` behaves. I verified a rating by a
+different user now creates exactly one `song_rated` notification for the sharer, and confirmed the
+existing rating behavior (score validation, updating an existing rating) was unchanged.
