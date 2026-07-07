@@ -1,5 +1,39 @@
 # Project 5: Mixtape Bug Hunt — Submission
 
+## AI Usage
+
+I used an AI assistant (Claude Code) throughout this project, mostly for navigation, explanation, and
+verification rather than for finding the bugs. Specifically:
+
+- **Codebase map:** I had the AI summarize each service and route file, then I checked those
+  summaries against the source before writing the map. This sped up orientation but I confirmed the
+  responsibilities and data flows myself.
+- **Bug #1 (streak):** I found this one on my own by reading `update_listening_streak` and spotting
+  the `today.weekday() != 6` clause. The AI applied the one-line edit and drafted the RCA wording.
+- **Bug #2 (feed):** I suspected the 24h `RECENT_THRESHOLD` but wasn't sure it counted as a bug since
+  it was behaving as written. The AI helped by pointing me to the comments in `seed_data.py` that
+  document the intended behavior ("should appear" vs. "should NOT appear after fix"), which confirmed
+  the window was wrong. I chose the replacement value.
+- **Bug #3 (search):** I couldn't reproduce the reported duplicates and noticed the search doesn't
+  even query by tags. The AI ran the query against the seeded DB and showed that the `outerjoin`
+  produces duplicate rows internally, but SQLAlchemy 2.0's entity de-duplication collapses them — so
+  the bug doesn't surface. It also showed that the assignment's hint describes a two-query design that
+  isn't in this starter. Based on that I decided to skip #3 rather than force it, and did #5 instead.
+- **Bug #4 (rating notification):** I diagnosed this myself by comparing `add_to_playlist` (which
+  notifies) to `rate_song` (which didn't). The AI adapted the notification block to the right variable
+  names, added the guard, and ran a check confirming a notification is now created.
+- **Bug #5 (playlist):** I found the `songs[:-1]` slice myself. The AI removed it, verified all
+  playlists return the full song count, and helped me write the regression test — including proving it
+  fails against the bug and passes after the fix.
+
+**Where I verified or overrode the AI:** I checked every code summary against the actual files, and I
+made the calls the AI couldn't — which threshold value to use for #2 and whether to pursue or skip #3.
+The most useful lesson was that the AI was reliable for *explaining and testing* code I'd already
+found, but the assignment text and starter code didn't fully agree (Issue #3), so I couldn't take the
+brief at face value.
+
+---
+
 ## Codebase Map
 
 ### Main files
@@ -150,3 +184,10 @@ song the query found. I verified against all three seeded playlists that the ret
 matches the number of `playlist_entries` rows exactly (7 = 7 for each), and confirmed ordering is
 still ascending by position since the query's `order_by` was untouched. An empty playlist correctly
 returns `[]` (slicing was the only thing removed).
+
+**Regression test:**
+I added `test_playlist_includes_last_positioned_song` in `tests/test_playlists.py`. It builds a
+playlist with songs at positions 1–5 and asserts that the last-positioned song (`Track 5`) is present
+and is last in the returned list. I confirmed it fails against the original `songs[:-1]` slice
+(`assert 'Track 5' in [...]` fails because only Tracks 1–4 come back) and passes once the slice is
+removed — so it would have caught this bug before it shipped.

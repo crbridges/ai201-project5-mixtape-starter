@@ -84,3 +84,22 @@ def test_empty_playlist_returns_empty_list(app):
 
         songs = get_playlist_songs(playlist.id)
         assert songs == []
+
+
+def test_playlist_includes_last_positioned_song(app, seed_playlist):
+    """
+    Regression test for Issue #5 ("the last song in a playlist never shows up").
+
+    The original bug sliced the results with songs[:-1], which silently dropped the
+    song in the highest position. This asserts the exact symptom: the last-positioned
+    song must be present in the returned list. It fails against the buggy slice and
+    passes after it is removed.
+    """
+    with app.app_context():
+        playlist_id = seed_playlist["playlist"].id
+        songs = get_playlist_songs(playlist_id)
+
+        # seed_playlist adds Track 1..5 at positions 1..5, so Track 5 is last.
+        returned_titles = [s["title"] for s in songs]
+        assert "Track 5" in returned_titles, "last-positioned song was dropped from results"
+        assert returned_titles[-1] == "Track 5", "last song should be last in position order"
