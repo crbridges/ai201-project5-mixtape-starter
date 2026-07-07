@@ -55,3 +55,37 @@ which increments the streak whenever exactly one day has passed, regardless of w
 the other branches still behave correctly: `days_since_last == 0` still returns without change,
 `days_since_last == 1` now always increments, and `> 1` still resets to 1. I also confirmed the
 first-listen case (`last_listened_at is None`) was untouched.
+
+---
+
+### Issue #2: Friends Listening Now shows people from yesterday
+
+**How you reproduced it:**
+I hit `GET /feed/<user_id>/listening-now` for a user whose friends have a mix of recent and older
+listening events. The feed returned listens from hours ago (2h, 10h, 18h old) alongside the truly
+recent ones, so "listening now" was showing people who hadn't listened in a long time. I confirmed
+the intended behavior against the seed fixtures in `seed_data.py`, which explicitly plant recent
+events (10–20 min ago) labeled "should appear" and older events (2h+) labeled "should NOT appear
+after fix."
+
+**How you found the root cause:**
+I traced the feed feature from `routes/feed.py` into `feed_service.py::get_friends_listening_now`.
+The query itself was correct — it filters `listened_at >= cutoff` and orders newest first. The
+suspicious part was the cutoff value, which is built from the module-level constant
+`RECENT_THRESHOLD`. Seeing that it was set to `timedelta(hours=24)` — a full day — for a feature
+called "listening *now*" is what made me confident this was the cause, not the query.
+
+**The root cause:**
+`RECENT_THRESHOLD` was defined as `timedelta(hours=24)`. The feed includes any listening event
+within that window (`listened_at >= now - 24h`), so anyone who listened at any point in the previous
+day still counted as "listening now." The window was simply too wide for the feature's meaning —
+"listening now" should be a short, live window (minutes), not a 24-hour lookback. This is a boundary
+value bug: the comparison logic is fine, the threshold constant is wrong.
+
+**Your fix and side-effect check:**
+I changed `RECENT_THRESHOLD` from `timedelta(hours=24)` to `timedelta(minutes=30)`, which matches the
+"within the past 30 minutes" intent documented in the seed data. This includes the recent seed events
+(10–20 min ago) and excludes the older ones (2h+), correctly splitting the two groups. I checked that
+`get_activity_feed` in the same file was unaffected — it deliberately does *not* use the threshold
+(it returns the most recent N events regardless of age), so tightening the window only changes
+"listening now," which is the intended scope.
