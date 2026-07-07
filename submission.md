@@ -121,3 +121,32 @@ the rating is persisted, and guarded it with `if song.shared_by != user_id:` so 
 notified for rating your own song — matching how `add_to_playlist` behaves. I verified a rating by a
 different user now creates exactly one `song_rated` notification for the sharer, and confirmed the
 existing rating behavior (score validation, updating an existing rating) was unchanged.
+
+---
+
+### Issue #5: The last song in a playlist never shows up
+
+**How you reproduced it:**
+I called `get_playlist_songs` (`GET /playlists/<id>/songs`) for playlists that have several songs and
+compared the returned count to the number of rows in `playlist_entries` for that playlist. Every
+playlist returned exactly one fewer song than it actually had, and the missing one was always the
+last in position order.
+
+**How you found the root cause:**
+I opened `playlist_service.py::get_playlist_songs`. The query was correct — it joins
+`playlist_entries`, filters by playlist, and orders by `position` ascending. The problem was on the
+return line: `return [song.to_dict() for song in songs[:-1]]`. The `[:-1]` slice jumped out
+immediately, and the function's own docstring ("returns all songs in the playlist") contradicted it.
+
+**The root cause:**
+The return statement sliced the ordered song list with `songs[:-1]`, which returns every element
+*except the last one*. Because the list was ordered by `position` ascending, the dropped element was
+always the song in the highest position — the last song in the playlist. The query fetched all songs
+correctly; the slice threw one away right before returning.
+
+**Your fix and side-effect check:**
+I removed the `[:-1]` slice so the return is `[song.to_dict() for song in songs]`, returning every
+song the query found. I verified against all three seeded playlists that the returned count now
+matches the number of `playlist_entries` rows exactly (7 = 7 for each), and confirmed ordering is
+still ascending by position since the query's `order_by` was untouched. An empty playlist correctly
+returns `[]` (slicing was the only thing removed).
